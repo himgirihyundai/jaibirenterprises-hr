@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jaibir Enterprises HR System</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#f5f7fa;color:#111;}
+header{padding:10px 20px;background:#002b5b;color:#fff;display:flex;justify-content:space-between;align-items:center;}
+main{display:flex;min-height:calc(100vh - 50px);}
+aside{width:220px;background:#fff;border-right:1px solid #ddd;padding:10px;}
+section{flex:1;padding:20px;overflow:auto;}
+a.nav{display:block;padding:8px;margin:4px 0;border-radius:6px;text-decoration:none;color:#002b5b;font-weight:600;}
+a.nav.active{background:#dde8ff;}
+button{padding:8px 12px;border:none;border-radius:6px;background:#0066ff;color:#fff;cursor:pointer;margin:4px 0;}
+input,select{padding:8px;width:100%;margin:4px 0;border:1px solid #ccc;border-radius:6px;}
+.card{background:#fff;padding:12px;border:1px solid #ddd;border-radius:8px;margin-bottom:12px;}
+.list-item{padding:8px;border:1px solid #ddd;border-radius:6px;margin:6px 0;display:flex;justify-content:space-between;align-items:center;}
+</style>
+</head>
+<body>
+
+<header>
+<div><strong>Jaibir Enterprises HR System</strong></div>
+<div id="userInfo"></div>
+<button id="btnSignOut" style="display:none;background:#ff4d4d;">Sign Out</button>
+</header>
+
+<main>
+<aside id="sidebar"></aside>
+<section id="content">Loading...</section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-auth.js";
+import { getFirestore, doc, setDoc, getDoc, getDocs, collection, addDoc, updateDoc, query, where, orderBy, limit } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
+import { getStorage, ref as sRef, uploadString, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-storage.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBlnw2VEnNMXrhZP6mFe15TxHJNplcauaE",
+  authDomain: "jaibirenterprises-hr-system.firebaseapp.com",
+  projectId: "jaibirenterprises-hr-system",
+  storageBucket: "jaibirenterprises-hr-system.appspot.com",
+  messagingSenderId: "700738108543",
+  appId: "1:700738108543:web:83b9fe5e48616186a2d34a"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const storage = getStorage(app);
+
+const sidebar = document.getElementById('sidebar');
+const content = document.getElementById('content');
+const userInfo = document.getElementById('userInfo');
+const btnSignOut = document.getElementById('btnSignOut');
+
+let CURRENT = null;
+
+function fileToDataURL(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});}
+
+function showLogin(){
+  sidebar.innerHTML = "";
+  content.innerHTML = `
+    <div class="card">
+      <h3>Login</h3>
+      <input id="loginEmail" placeholder="Email">
+      <input id="loginPass" type="password" placeholder="Password">
+      <button id="loginBtn">Login</button>
+      <button id="createMainHR" style="background:#00b894">Create Main HR (First Time Only)</button>
+    </div>
+  `;
+  document.getElementById("loginBtn").onclick = async()=>{
+    const e=document.getElementById("loginEmail").value.trim();
+    const p=document.getElementById("loginPass").value.trim();
+    await signInWithEmailAndPassword(auth,e,p).catch(err=>alert(err.message));
+  };
+  document.getElementById("createMainHR").onclick = async()=>{
+    try{
+      const email="ansh@bhadana.com", pass="123456";
+      const cred = await createUserWithEmailAndPassword(auth,email,pass);
+      await setDoc(doc(db,'users',cred.user.uid),{email,role:"SUPER_HR",name:"Master HR"});
+      alert("Main HR created. Login now.");
+    }catch(e){alert(e.message);}
+  };
+}
+
+function renderSidebar(){
+  if(!CURRENT){ sidebar.innerHTML=""; return; }
+  const role = CURRENT.role;
+  let links = "";
+  if(role==="SUPER_HR"){
+    links=`
+      <a class="nav" data-page="dashboard">Dashboard</a>
+      <a class="nav" data-page="employees">Employees</a>
+      <a class="nav" data-page="locations">Locations</a>
+      <a class="nav" data-page="shifts">Shifts</a>
+      <a class="nav" data-page="attendance">Attendance</a>
+      <a class="nav" data-page="createHR">Create HR</a>
+    `;
+  } else if(role==="HR"){
+    links=`
+      <a class="nav" data-page="dashboard">Dashboard</a>
+      <a class="nav" data-page="employees">Employees</a>
+      <a class="nav" data-page="locations">Locations</a>
+      <a class="nav" data-page="shifts">Shifts</a>
+      <a class="nav" data-page="attendance">Attendance</a>
+    `;
+  } else {
+    links=`
+      <a class="nav" data-page="checkin">Check In / Out</a>
+      <a class="nav" data-page="myattendance">My Attendance</a>
+    `;
+  }
+  sidebar.innerHTML = links;
+  [...sidebar.querySelectorAll("a.nav")].forEach(a=> a.onclick = ()=> navigate(a.dataset.page));
+}
+
+async function navigate(page){
+  [...sidebar.querySelectorAll("a.nav")].forEach(a=> a.classList.remove("active"));
+  const link = [...sidebar.querySelectorAll("a.nav")].find(a=>a.dataset.page===page);
+  if(link) link.classList.add("active");
+
+  if(page==="dashboard"){
+    content.innerHTML="<h3>Dashboard</h3><p>Welcome HR.</p>";
+  }
+
+  if(page==="employees"){
+    const snap=await getDocs(collection(db,'employees'));
+    let html="<h3>Employees</h3>";
+    html+=`<div class="card">
+      <input id="e_id" placeholder="Employee ID">
+      <input id="e_name" placeholder="Name">
+      <input id="e_email" placeholder="Email">
+      <button id="addEmpBtn">Add Employee (default pass: 1234)</button>
+    </div>`;
+    snap.forEach(s=>{
+      const d=s.data();
+      html+=`<div class="list-item"><span>${d.empId} - ${d.name}</span></div>`;
+    });
+    content.innerHTML=html;
+    document.getElementById("addEmpBtn").onclick = async()=>{
+      const empId=document.getElementById("e_id").value.trim();
+      const name=document.getElementById("e_name").value.trim();
+      const email=document.getElementById("e_email").value.trim();
+      const pass="1234";
+      const cred = await createUserWithEmailAndPassword(auth,email,pass).catch(e=>alert(e.message));
+      if(!cred)return;
+      await setDoc(doc(db,"employees",cred.user.uid),{empId,name,email,authUid:cred.user.uid});
+      await setDoc(doc(db,"users",cred.user.uid),{email,role:"EMPLOYEE",name});
+      alert("Employee Added.");
+      navigate("employees");
+    };
+  }
+
+  if(page==="locations"){
+    const snap=await getDocs(collection(db,'geofences'));
+    let html="<h3>Locations</h3>";
+    html+=`<div class="card">
+      <input id="loc_name" placeholder="Location Name">
+      <input id="loc_lat" placeholder="Latitude">
+      <input id="loc_lng" placeholder="Longitude">
+      <input id="loc_rad" placeholder="Radius (m)" value="200">
+      <button id="addLocBtn">Add Location</button>
+    </div>`;
+    snap.forEach(s=>{
+      const d=s.data();
+      html+=`<div class="list-item"><span>${d.name} (${d.centerLat}, ${d.centerLng})</span></div>`;
+    });
+    content.innerHTML=html;
+    document.getElementById("addLocBtn").onclick = async()=>{
+      const name=document.getElementById("loc_name").value;
+      const lat=parseFloat(document.getElementById("loc_lat").value);
+      const lng=parseFloat(document.getElementById("loc_lng").value);
+      const rad=parseInt(document.getElementById("loc_rad").value);
+      await addDoc(collection(db,"geofences"),{name,centerLat:lat,centerLng:lng,radiusMeters:rad});
+      alert("Location Added.");
+      navigate("locations");
+    };
+  }
+
+  if(page==="shifts"){
+    const snap=await getDocs(collection(db,'shifts'));
+    let html="<h3>Shifts</h3>";
+    html+=`<div class="card">
+      <input id="s_name" placeholder="Shift Name">
+      <input id="s_start" placeholder="Start (HH:MM)" value="09:00">
+      <input id="s_end" placeholder="End (HH:MM)" value="18:00">
+      <button id="addShiftBtn">Add Shift</button>
+    </div>`;
+    snap.forEach(s=>{
+      const d=s.data();
+      html+=`<div class="list-item"><span>${d.name} (${d.startTime} - ${d.endTime})</span></div>`;
+    });
+    content.innerHTML=html;
+    document.getElementById("addShiftBtn").onclick = async()=>{
+      await addDoc(collection(db,"shifts"),{
+        name:document.getElementById("s_name").value,
+        startTime:document.getElementById("s_start").value,
+        endTime:document.getElementById("s_end").value
+      });
+      alert("Shift Added.");
+      navigate("shifts");
+    };
+  }
+
+  if(page==="attendance"){
+    const snap=await getDocs(collection(db,'attendance'));
+    let html="<h3>Attendance Records</h3>";
+    snap.forEach(s=>{
+      const d=s.data();
+      html+=`<div class="list-item"><span>${d.empId} | In: ${d.checkInTime||""} | Out: ${d.checkOutTime||""}</span></div>`;
+    });
+    content.innerHTML=html;
+  }
+
+  if(page==="createHR"){
+    content.innerHTML=`
+      <h3>Create HR</h3>
+      <input id="hr_email" placeholder="HR Email">
+      <input id="hr_pass" value="123456">
+      <button id="hrBtn">Create</button>`;
+    document.getElementById("hrBtn").onclick = async()=>{
+      const email=document.getElementById("hr_email").value.trim();
+      const pass=document.getElementById("hr_pass").value.trim();
+      const cred=await createUserWithEmailAndPassword(auth,email,pass).catch(e=>alert(e.message));
+      if(!cred)return;
+      await setDoc(doc(db,"users",cred.user.uid),{email,role:"HR",name:email.split("@")[0]});
+      alert("HR Created");
+    };
+  }
+
+  if(page==="checkin"){
+    content.innerHTML=`
+      <h3>Check In / Out</h3>
+      <input id="lat" placeholder="Latitude">
+      <input id="lng" placeholder="Longitude">
+      <input type="file" id="selfie" accept="image/*">
+      <button id="btnIn">Check In</button>
+      <button id="btnOut">Check Out</button>
+    `;
+    document.getElementById("btnIn").onclick = async()=>{
+      const lat=parseFloat(document.getElementById("lat").value);
+      const lng=parseFloat(document.getElementById("lng").value);
+      let selfieUrl=null;
+      const file=document.getElementById("selfie").files[0];
+      if(file){
+        const data=await fileToDataURL(file);
+        const path=`selfies/${CURRENT.uid}_${Date.now()}.jpg`;
+        await uploadString(sRef(storage,path),data,'data_url');
+        selfieUrl=await getDownloadURL(sRef(storage,path));
+      }
+      await addDoc(collection(db,"attendance"),{
+        empId:CURRENT.uid,checkInTime:new Date().toISOString(),latitude:lat,longitude:lng,selfieUrl
+      });
+      alert("Checked in.");
+    };
+    document.getElementById("btnOut").onclick = async()=>{
+      const lat=parseFloat(document.getElementById("lat").value);
+      const lng=parseFloat(document.getElementById("lng").value);
+      const q=query(collection(db,'attendance'),where('empId','==',CURRENT.uid),where('checkOutTime','==',null),orderBy('checkInTime','desc'),limit(1));
+      const snap=await getDocs(q);
+      if(snap.empty)return alert("No open check in.");
+      const id=snap.docs[0].id;
+      await updateDoc(doc(db,"attendance",id),{checkOutTime:new Date().toISOString(),checkoutLat:lat,checkoutLng:lng});
+      alert("Checked out.");
+    };
+  }
+
+  if(page==="myattendance"){
+    const q=query(collection(db,'attendance'),where('empId','==',CURRENT.uid),orderBy('checkInTime','desc'));
+    const snap=await getDocs(q);
+    let html="<h3>My Attendance</h3>";
+    snap.forEach(s=>{
+      const d=s.data();
+      html+=`<div class="list-item"><span>${d.checkInTime||""} → ${d.checkOutTime||""}</span></div>`;
+    });
+    content.innerHTML=html;
+  }
+}
+
+btnSignOut.onclick=()=>signOut(auth);
+
+onAuthStateChanged(auth, async user=>{
+  if(user){
+    const d=await getDoc(doc(db,'users',user.uid));
+    if(d.exists()) CURRENT={uid:user.uid,...d.data()};
+    else CURRENT=null;
+    userInfo.innerHTML=CURRENT?`${CURRENT.name||CURRENT.email} (${CURRENT.role})`:"";
+    btnSignOut.style.display="inline-block";
+    renderSidebar();
+    navigate("dashboard");
+  } else {
+    CURRENT=null;
+    btnSignOut.style.display="none";
+    userInfo.innerHTML="";
+    showLogin();
+  }
+});
+
+showLogin();
+</script>
+
+</body>
+</html>
